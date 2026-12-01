@@ -13,8 +13,8 @@ Recommendation and comparison: [hivecommons/hive#18596](https://github.com/hivec
 
 ```
 capture/macos/main.swift     quorum-capture helper (Swift): detect | list | capture <bundle-id> | outputs | play <device-uid>
-capture/windows/             quorum-capture.exe helper (Rust, WASAPI): detect | list | capture <exe>
-capture/linux/               quorum-capture helper (Rust, PipeWire command line tools): detect | list | capture <app>
+capture/windows/             quorum-capture.exe helper (Rust, WASAPI): detect | list | capture <exe> | outputs | play <id>
+capture/linux/               quorum-capture helper (Rust, PipeWire command line tools): detect | list | capture <app> | outputs | play <device>
 capture/common/              quorum-capture-common: resampler, PCM conversion, framing and stdio plumbing shared by the two Rust helpers
 src-tauri/src/main.rs        Tauri app: detection, consent prompt, session, threads
 src-tauri/src/audio.rs       helper frame protocol, 1 s chunker
@@ -46,6 +46,7 @@ One codebase (Tauri) with per-OS capture helpers that speak the same stdout prot
 - **Mic channel**: the default communications capture endpoint in its mix format (usually float32), event-driven.
 - **Conversion**: each packet is downmixed to mono, resampled to 16 kHz with an area-averaging (box) filter that keeps state across packets, and written as s16le frames. This logic is platform-independent and unit-tested on both CI runners.
 - **Consent, indicator, notice, stop and token** are the app's (shared with macOS): the token is stored with the `keyring` crate's `windows-native` backend, i.e. a generic credential in Windows Credential Manager.
+- **Playback (`outputs`, `play <id>`)**: `outputs` lists the active render endpoints (`eRender`, `DEVICE_STATE_ACTIVE`) as `{"id", "name", "virtual"}`, where `id` is the endpoint id, `name` its friendly name and `virtual` a hint from the name (VB-Audio, CABLE Input, "virtual") used only to sort and label the picker. `play` reads one WAV from stdin (PCM, 16-bit, mono, 24 kHz, checked by the shared `parse_play_wav` in `capture/common`), converts it to that endpoint's shared-mode mix format and renders it there with WASAPI, exiting 0 once the last sample was played. It never falls back to the default output; the usual target is VB-CABLE's `CABLE Input`, whose `CABLE Output` the person picks as the microphone in the meeting app. Any failure (device not found, unreadable WAV, unsupported mix format, playback stalled for 10 s) exits 2 with one line on stderr.
 - **Known limits**: a meeting app launched by a browser and still its child (rare) is part of the browser's tree; process loopback needs Windows 10 2004+; the build is unsigned (SmartScreen asks once).
 
 ### Playback helper modes (macOS)
