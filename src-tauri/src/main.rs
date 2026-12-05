@@ -600,7 +600,17 @@ fn spawn_replies(
         let mut after = 0;
         let mut chime = tone::ToneGate::default();
         while !stop.load(Ordering::SeqCst) {
-            match api.replies(&meeting_id, after) {
+            let answer = api.replies(&meeting_id, after);
+            // A poll still in flight at Stop answers late: this session is already over, so
+            // nothing from it may reach the window or end the next session.
+            if !poll_applies(stop.load(Ordering::SeqCst)) {
+                // The speaker still reports a late clip as not played, so the hive uses chat.
+                if let Some(clip) = answer.ok().and_then(|r| r.speech) {
+                    let _ = speaker.send(clip);
+                }
+                return;
+            }
+            match answer {
                 Ok(r) => {
                     after = r.next_seq;
                     if r.tone {
@@ -630,6 +640,11 @@ fn spawn_replies(
             thread::sleep(REPLIES_POLL);
         }
     });
+}
+
+/// Whether a poll answer or error still concerns a running session.
+fn poll_applies(stop_requested: bool) -> bool {
+    !stop_requested
 }
 
 /// Ends the capture; with `tell_hive` the companion meeting is ended on the hive too.
@@ -747,8 +762,8 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::{
-        capture_stopped, helper_log_line, reserve_start, should_emit, stopped_on_its_own,
-        CAPTURE_STOPPED,
+        capture_stopped, helper_log_line, poll_applies, reserve_start, should_emit,
+        stopped_on_its_own, CAPTURE_STOPPED,
     };
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
@@ -809,6 +824,12 @@ mod tests {
             stopped_on_its_own(false, || None),
             Some(CAPTURE_STOPPED.to_string())
         );
+    }
+
+    #[test]
+    fn a_late_poll_answer_after_stop_is_ignored() {
+        assert!(!poll_applies(true));
+        assert!(poll_applies(false));
     }
 
     #[test]
