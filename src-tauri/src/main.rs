@@ -16,6 +16,7 @@
 
 mod audio;
 mod denoise;
+mod diag;
 mod hive;
 mod settings;
 mod speech;
@@ -398,6 +399,11 @@ fn spawn_helper_log(app: AppHandle, stderr: std::process::ChildStderr) -> Receiv
         let mut last = None;
         for line in BufReader::new(stderr).lines().map_while(Result::ok) {
             if let Some(text) = helper_log_line(&line) {
+                // Only that a helper line arrived is logged: its text can name devices or apps.
+                diag::record(diag::Event::new(
+                    diag::Component::Capture,
+                    diag::Kind::HelperExit,
+                ));
                 let _ = app.emit("capture-warning", text);
                 last = Some(text.to_string());
             }
@@ -442,6 +448,10 @@ fn spawn_reader(
                     };
                     for chunk in chunkers.entry(channel).or_default().push(&filtered) {
                         if tx.try_send((channel, chunk)).is_err() {
+                            diag::record(diag::Event::new(
+                                diag::Component::Send,
+                                diag::Kind::QueueFull,
+                            ));
                             let _ = app.emit(
                                 "capture-warning",
                                 "the hive is not keeping up; some audio was dropped",
@@ -451,6 +461,10 @@ fn spawn_reader(
                 }
                 Ok(None) => break,
                 Err(e) => {
+                    diag::record(diag::Event::new(
+                        diag::Component::Capture,
+                        diag::Kind::HelperRead,
+                    ));
                     let _ = app.emit("capture-error", format!("capture helper: {e}"));
                     break;
                 }
@@ -472,6 +486,10 @@ fn spawn_reader(
         }
         let reason = || last_log.and_then(|rx| rx.recv_timeout(LAST_LOG_WAIT).ok());
         if let Some(message) = stopped_on_its_own(stop.load(Ordering::SeqCst), reason) {
+            diag::record(diag::Event::new(
+                diag::Component::Capture,
+                diag::Kind::HelperExit,
+            ));
             let _ = app.emit("capture-error", message);
             stop_session(&app, true);
         }
@@ -512,13 +530,21 @@ fn spawn_sender(
                         break;
                     }
                     Err(HiveError::Gap { expected }) if expected != *seq => {
+                        diag::record(diag::Event::new(diag::Component::Send, diag::Kind::Gap));
                         *seq = expected;
                     }
                     Err(HiveError::Network(_)) if attempt < SEND_RETRIES => {
                         attempt += 1;
+                        diag::record(
+                            diag::Event::new(diag::Component::Send, diag::Kind::Network)
+                                .attempt(attempt),
+                        );
                         thread::sleep(RETRY_DELAY);
                     }
                     Err(e) => {
+                        diag::record(
+                            diag::Event::from_hive(diag::Component::Send, &e).attempt(attempt),
+                        );
                         let _ = app.emit("capture-warning", e.to_string());
                         *seq += 1;
                         break;
@@ -569,6 +595,7 @@ fn spawn_speaker(
                 Err(r) => Some(speech::clip_reason(r)),
             };
             if let Err(e) = api.speech(&meeting_id, clip.id, outcome.is_ok(), reason.as_deref()) {
+                diag::record(diag::Event::from_hive(diag::Component::Speech, &e));
                 let _ = app.emit("capture-warning", e.to_string());
             }
             match outcome {
@@ -577,6 +604,10 @@ fn spawn_speaker(
                 }
                 // Not worth a warning when the person never opted in: the reply arrives as chat.
                 Err(r) if plan.allowed && r != speech::STOPPED => {
+                    diag::record(diag::Event::new(
+                        diag::Component::Speech,
+                        diag::Kind::Playback,
+                    ));
                     let _ = app.emit("capture-warning", format!("Betty could not speak: {r}"));
                 }
                 Err(_) => {}
@@ -634,6 +665,7 @@ fn spawn_replies(
                     }
                 }
                 Err(e) => {
+                    diag::record(diag::Event::from_hive(diag::Component::Poll, &e));
                     let _ = app.emit("capture-warning", e.to_string());
                 }
             }
@@ -741,6 +773,9 @@ fn main() {
             stop_capture
         ])
         .setup(|app| {
+            if let Ok(dir) = app.path().app_data_dir() {
+                diag::init(&dir.join("logs"));
+            }
             start_detector(app.handle());
             Ok(())
         })

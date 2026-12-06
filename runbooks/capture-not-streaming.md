@@ -24,10 +24,30 @@ silence. In Settings, lower **Speech detection sensitivity** (a lower value
 keeps more quiet speech), or untick **Clean up audio on this computer before
 sending it**, save, and start a new capture.
 
+## Diagnostics log
+
+Faults are also written to a small local log, so they are still there after the
+window is closed or the app restarts. It is `diagnostics.log` (with up to three
+older files, `diagnostics.log.1` to `.3`; 256 KiB each) in the `logs` folder of
+the app data directory:
+
+- macOS: `~/Library/Application Support/dev.hivecommons.quorum-companion/logs/`
+- Windows: `%APPDATA%\dev.hivecommons.quorum-companion\logs\`
+- Linux: `~/.local/share/dev.hivecommons.quorum-companion/logs/`
+
+One line per fault: `ts` (Unix seconds), `component` (`capture`, `send`,
+`speech`, `poll`), `kind` (`network`, `gap`, `status`, `config`, `helper_exit`,
+`helper_read`, `queue_full`, `playback`), and where they apply `attempt` and the
+hive's `status` class (`4xx`, `5xx`). It never holds meeting ids, names,
+transcript or reply text, audio, URLs or tokens, and it is never sent anywhere;
+the helper's own reason is still only in the window. Ask the person to send the
+file if they are willing.
+
 ## Capture helper
 
 1. Read the warning in the window: helper log lines are shown as warnings and
-   the last one is appended to `the capture stopped`.
+   the last one is appended to `the capture stopped`. After the fact, the
+   diagnostics log above shows that the helper exited, and when.
 2. macOS: allow the app in **System Settings, Privacy & Security, Screen &
    System Audio Recording**. If it looks allowed but capture fails, run
    `tccutil reset ScreenCapture dev.hivecommons.quorum-companion` and allow it
