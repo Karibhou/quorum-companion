@@ -1,0 +1,319 @@
+// Parakeet model download and lifecycle, adapted from Meetily (MIT)
+// <frontend/src-tauri/src/parakeet_engine/parakeet_engine.rs at commit 2166bc6>.
+//
+// Copyright (c) 2024 Zackriya Solutions (Meetily, MIT)
+//
+// Adapted for the companion (hivecommons/hive#21410, spike B):
+// - the tokio download state machine (watch channels, cancellation tokens, revision counters)
+//   became one blocking function under a mutex, matching the companion's std-thread style;
+// - a failed or cancelled download leaves the partial files on disk and a retry resumes them.
+// The model catalog (the pinned HuggingFace revision and the exact artifact byte sizes), the
+// exact-size validation and the Range-resume behavior are Meetily's unchanged.
+
+//! The Parakeet model on disk: one pinned int8 export, downloaded on first use (never bundled),
+//! validated by exact byte sizes, with partial downloads resumed.
+//!
+//! The model is Parakeet TDT 0.6B v3 (NVIDIA NeMo, CC-BY-4.0) as an int8 ONNX export by
+//! istupakov, pinned to one HuggingFace revision. Four artifacts, 670,619,706 bytes in all; the
+//! exact sizes double as the integrity check (a size that does not match means a truncated or
+//! corrupted file, which is deleted and re-fetched).
+
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use crate::parakeet::model::{ParakeetError, ParakeetModel};
+
+/// The one model the companion uses: Parakeet TDT 0.6B v3, int8 ONNX.
+pub const MODEL_NAME: &str = "parakeet-tdt-0.6b-v3-int8";
+
+/// One file of the export, with the exact byte count a complete download has.
+struct Artifact {
+    filename: &'static str,
+    exact_bytes: u64,
+}
+
+const ARTIFACTS: &[Artifact] = &[
+    Artifact {
+        filename: "encoder-model.int8.onnx",
+        exact_bytes: 652_183_999,
+    },
+    Artifact {
+        filename: "decoder_joint-model.int8.onnx",
+        exact_bytes: 18_202_004,
+    },
+    Artifact {
+        filename: "nemo128.onnx",
+        exact_bytes: 139_764,
+    },
+    Artifact {
+        filename: "vocab.txt",
+        exact_bytes: 93_939,
+    },
+];
+
+/// The pinned HuggingFace revision the artifacts come from.
+const SOURCE_BASE_URL: &str = "https://huggingface.co/istupakov/parakeet-tdt-0.6b-v3-onnx/resolve/8f23f0c03c8761650bdb5b40aaf3e40d2c15f1ce";
+
+/// The whole export's byte count.
+pub const TOTAL_BYTES: u64 = 652_183_999 + 18_202_004 + 139_764 + 93_939;
+
+/// How often the download progress is reported.
+const PROGRESS_INTERVAL: Duration = Duration::from_millis(250);
+/// A download that receives nothing for this long fails (a retry resumes where it stopped).
+const STALL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// Download progress for the window: whole percents, and the bytes behind them.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub downloaded_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+}
+
+impl Progress {
+    fn new(downloaded: u64, total: u64) -> Self {
+        let percent = if total > 0 {
+            ((downloaded as f64 / total as f64) * 100.0).min(99.0) as u8
+        } else {
+            0
+        };
+        Progress {
+            downloaded_bytes: downloaded,
+            total_bytes: total,
+            percent,
+        }
+    }
+}
+
+/// True when every artifact is on disk with exactly its pinned size.
+pub fn is_downloaded(model_dir: &Path) -> bool {
+    validate(model_dir).is_ok()
+}
+
+/// Every artifact present with exactly its pinned size, else why not.
+fn validate(model_dir: &Path) -> Result<(), String> {
+    for artifact in ARTIFACTS {
+        let path = model_dir.join(artifact.filename);
+        let len = fs::metadata(&path)
+            .map_err(|e| format!("{}: {e}", artifact.filename))?
+            .len();
+        if len != artifact.exact_bytes {
+            return Err(format!(
+                "{} has {len} bytes, expected {}",
+                artifact.filename, artifact.exact_bytes
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The model directory under the app's data directory.
+pub fn model_dir(data_dir: &Path) -> PathBuf {
+    data_dir.join("models").join("parakeet").join(MODEL_NAME)
+}
+
+/// Downloads the model into `model_dir` (resuming partial artifacts), reporting progress.
+/// Returns the bytes fetched this call. A file whose size does not match the pin is restarted
+/// from zero (or resumed when it is short, if the server honors Range).
+pub fn download(model_dir: &Path, mut progress: impl FnMut(Progress)) -> Result<u64, String> {
+    fs::create_dir_all(model_dir).map_err(|e| e.to_string())?;
+    let client = reqwest::blocking::Client::builder()
+        .user_agent(concat!("quorum-companion/", env!("CARGO_PKG_VERSION")))
+        .timeout(STALL_TIMEOUT)
+        .connect_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let mut fetched = 0u64;
+    let mut confirmed: u64 = ARTIFACTS
+        .iter()
+        .map(|a| {
+            fs::metadata(model_dir.join(a.filename))
+                .map(|m| m.len().min(a.exact_bytes))
+                .unwrap_or(0)
+        })
+        .sum();
+    let mut last_report = Instant::now();
+    progress(Progress::new(confirmed, TOTAL_BYTES));
+    for artifact in ARTIFACTS {
+        let path = model_dir.join(artifact.filename);
+        let local = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        if local == artifact.exact_bytes {
+            continue;
+        }
+        // A file that is too long cannot be resumed; start it over.
+        let mut resume_from = if local > artifact.exact_bytes {
+            0
+        } else {
+            local
+        };
+        let url = format!("{SOURCE_BASE_URL}/{}", artifact.filename);
+        let mut request = client.get(&url);
+        if resume_from > 0 {
+            request = request.header(reqwest::header::RANGE, format!("bytes={resume_from}-"));
+        }
+        let mut response = request
+            .send()
+            .map_err(|e| format!("{}: {e}", artifact.filename))?;
+        let append = match response.status() {
+            reqwest::StatusCode::PARTIAL_CONTENT => true,
+            reqwest::StatusCode::OK => {
+                // The server ignored the Range; whatever is on disk is not usable.
+                resume_from = 0;
+                false
+            }
+            status => return Err(format!("{}: hive answered {status}", artifact.filename)),
+        };
+        let mut file = if append {
+            fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .map_err(|e| format!("{}: {e}", artifact.filename))?
+        } else {
+            fs::OpenOptions::new()
+                .create(true)
+                .truncate(true)
+                .write(true)
+                .open(&path)
+                .map_err(|e| format!("{}: {e}", artifact.filename))?
+        };
+        let mut artifact_bytes = resume_from;
+        let mut chunk = [0u8; 256 * 1024];
+        loop {
+            let read = response
+                .read(&mut chunk)
+                .map_err(|e| format!("{}: {e}", artifact.filename))?;
+            if read == 0 {
+                break;
+            }
+            if artifact_bytes + read as u64 > artifact.exact_bytes {
+                return Err(format!(
+                    "{} is larger than the pinned {} bytes",
+                    artifact.filename, artifact.exact_bytes
+                ));
+            }
+            file.write_all(&chunk[..read])
+                .map_err(|e| format!("{}: {e}", artifact.filename))?;
+            artifact_bytes += read as u64;
+            fetched += read as u64;
+            confirmed += read as u64;
+            if last_report.elapsed() >= PROGRESS_INTERVAL {
+                progress(Progress::new(confirmed, TOTAL_BYTES));
+                last_report = Instant::now();
+            }
+        }
+        if artifact_bytes != artifact.exact_bytes {
+            return Err(format!(
+                "{} stopped at {artifact_bytes} of {} bytes",
+                artifact.filename, artifact.exact_bytes
+            ));
+        }
+    }
+    validate(model_dir)?;
+    progress(Progress {
+        downloaded_bytes: TOTAL_BYTES,
+        total_bytes: TOTAL_BYTES,
+        percent: 100,
+    });
+    Ok(fetched)
+}
+
+/// The loaded model behind a mutex, shared by both capture channels.
+pub struct Engine {
+    model: std::sync::Mutex<Option<ParakeetModel>>,
+}
+
+impl std::fmt::Debug for Engine {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Engine")
+            .field("loaded", &self.loaded())
+            .finish()
+    }
+}
+
+impl Engine {
+    pub fn new() -> Engine {
+        Engine {
+            model: std::sync::Mutex::new(None),
+        }
+    }
+
+    /// Loads the model (downloading it first when it is not on disk). `runtime` is the ONNX
+    /// Runtime library the bundle already ships. Loading a different model than the one already
+    /// held replaces it; the one pinned here is the only catalog entry.
+    pub fn load(&self, model_dir: &Path, runtime: &Path) -> Result<(), String> {
+        if !is_downloaded(model_dir) {
+            download(model_dir, |_| {})?;
+        }
+        let model = ParakeetModel::new(model_dir, runtime).map_err(|e| e.to_string())?;
+        *self.model.lock().map_err(|e| e.to_string())? = Some(model);
+        Ok(())
+    }
+
+    /// True when a model is loaded. (Used by the tests; kept for the spike scorecard harness.)
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn loaded(&self) -> bool {
+        self.model.lock().map(|m| m.is_some()).unwrap_or(false)
+    }
+
+    /// Transcribes 16 kHz mono samples in -1..1, one utterance at a time.
+    pub fn transcribe(&self, samples: &[f32]) -> Result<String, String> {
+        let mut guard = self.model.lock().map_err(|e| e.to_string())?;
+        let model = guard.as_mut().ok_or("no Parakeet model loaded")?;
+        let result = model
+            .transcribe_samples(samples.to_vec())
+            .map_err(|e: ParakeetError| e.to_string())?;
+        Ok(result.text.trim().to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_catalog_sums_to_the_pinned_total() {
+        assert_eq!(TOTAL_BYTES, 670_619_706);
+        assert_eq!(
+            ARTIFACTS.iter().map(|a| a.exact_bytes).sum::<u64>(),
+            TOTAL_BYTES
+        );
+    }
+
+    #[test]
+    fn validation_rejects_short_long_and_missing_files() {
+        let dir = std::env::temp_dir().join(format!("qc-parakeet-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        assert!(validate(&dir).is_err());
+        fs::create_dir_all(&dir).unwrap();
+        for a in ARTIFACTS {
+            fs::write(dir.join(a.filename), vec![0u8; a.exact_bytes as usize]).unwrap();
+        }
+        assert!(validate(&dir).is_ok());
+        fs::write(dir.join("vocab.txt"), vec![0u8; 10]).unwrap();
+        assert!(validate(&dir).is_err());
+        fs::remove_file(dir.join("vocab.txt")).unwrap();
+        assert!(validate(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn progress_never_reaches_100_before_the_end() {
+        let half = Progress::new(TOTAL_BYTES / 2, TOTAL_BYTES);
+        assert_eq!(half.percent, 50);
+        assert_eq!(half.downloaded_bytes, TOTAL_BYTES / 2);
+        let done = Progress::new(TOTAL_BYTES, TOTAL_BYTES);
+        assert_eq!(done.percent, 99);
+    }
+
+    #[test]
+    fn an_unloaded_engine_refuses_to_transcribe() {
+        let engine = Engine::new();
+        assert!(!engine.loaded());
+        assert_eq!(
+            engine.transcribe(&[0.0]).unwrap_err(),
+            "no Parakeet model loaded"
+        );
+    }
+}

@@ -1,0 +1,38 @@
+# Spike B measurement harness (on-device Parakeet transcription)
+
+The measurements behind `SPIKE-B.md` (hivecommons/hive#21410). Everything here is opt-in and
+run by hand; the ignored tests in `src-tauri/src/parakeet/scorecard.rs` do the work and CI
+never runs them.
+
+## What runs without the shared fixture
+
+```bash
+scripts/spike-b/measure.sh            # first use + soak; results in build/spike-b/
+scripts/spike-b/score.sh --smoke      # plumbing check on local `say` audio (NOT a scorecard number)
+```
+
+`measure.sh` measures, on the machine it runs on:
+
+- the model download (size is pinned at 670,619,706 bytes; pass an empty directory as `$1` to
+  time a fresh first-use download),
+- the cold first load of the three ONNX sessions,
+- one transcription of the test audio (a real-time factor),
+- CPU (%), resident memory and duty cycle over a soak window (default 1800 s) of looped
+  test audio, sampled from `ps` every 5 s.
+
+Battery: run `measure.sh` on battery power and read `pmset -g batt` around it; on AC the
+scorecard records the CPU duty cycle instead and says so.
+
+## What waits for the shared fixture (hivecommons/hive#21472)
+
+```bash
+scripts/spike-b/score.sh /path/to/fixture-dir
+```
+
+The fixture is the one quorum's `tools/smart-turn/fixture/prepare.sh` produces from the
+operator's consented recording: `phrase-NN.raw` (mono 16 kHz s16le, one file per utterance)
+plus `transcript.jsonl` (the hand-corrected reference). The harness transcribes every phrase
+with the local pipeline and `wer.py` scores word error rate and hotword recall ("Betty",
+"betty leave", "hive queue", repo names) against the references, plus the per-utterance
+`stt_ms` that feeds the end-of-speech-to-final-segment number. Until the fixture lands those
+rows in `SPIKE-B.md` say fixture-pending.

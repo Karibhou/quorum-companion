@@ -31,6 +31,7 @@ async function loadSettings() {
   $("noise-suppression").checked = s.noise_suppression;
   $("vad-threshold").value = s.vad_threshold;
   $("smart-turn").checked = s.smart_turn;
+  $("transcribe-locally").checked = s.transcribe_locally;
   speechDevice = s.speech_device || "";
   selectOutput(speechDevice);
   $("settings").hidden = Boolean(s.hive_url && s.has_token);
@@ -49,6 +50,7 @@ async function saveSettings() {
       noiseSuppression: $("noise-suppression").checked,
       vadThreshold: Number.parseFloat($("vad-threshold").value) || 0,
       smartTurn: $("smart-turn").checked,
+      transcribeLocally: $("transcribe-locally").checked,
       speechDevice: $("speech-device").value,
       token: token ? token : null,
     });
@@ -276,6 +278,10 @@ listen("meeting-ended", () => {
 listen("session-stopped", () => show("idle"));
 listen("capture-error", (e) => status(String(e.payload)));
 listen("capture-warning", (e) => status(String(e.payload)));
+// The local-transcription model downloading on first use (percent).
+listen("parakeet-download", (e) => {
+  status(`Downloading the transcription model... ${e.payload}%`);
+});
 
 (async () => {
   await loadSettings();
