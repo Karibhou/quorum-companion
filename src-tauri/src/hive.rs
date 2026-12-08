@@ -216,6 +216,37 @@ impl Hive {
         Ok(())
     }
 
+    /// One text segment for a meeting transcribed on the person's computer (spike B): the
+    /// utterance's times on the channel's audio clock and its transcription, in place of the
+    /// audio chunk the segment was cut from.
+    #[allow(clippy::too_many_arguments)]
+    pub fn segment(
+        &self,
+        id: &str,
+        channel: &str,
+        seq: u64,
+        start_ms: u64,
+        end_ms: u64,
+        speech_end_ms: Option<u64>,
+        text: &str,
+    ) -> Result<(), HiveError> {
+        let path = format!("/api/companion/meetings/{id}/segments?channel={channel}&seq={seq}");
+        let mut body = serde_json::json!({
+            "start_ms": start_ms,
+            "end_ms": end_ms,
+            "text": text,
+        });
+        if let Some(end) = speech_end_ms {
+            body["speech_end_ms"] = serde_json::json!(end);
+        }
+        Self::send(
+            self.request(Method::POST, &path)
+                .header("Content-Type", "application/json")
+                .json(&body),
+        )?;
+        Ok(())
+    }
+
     pub fn replies(&self, id: &str, after: i64) -> Result<Replies, HiveError> {
         let path = format!(
             "/api/companion/meetings/{id}/replies?after={}",
@@ -434,6 +465,37 @@ mod tests {
         );
         assert!(seen[0].contains("content-type: application/octet-stream"));
         assert!(seen[0].contains("content-length: 4"));
+    }
+
+    #[test]
+    fn a_text_segment_is_posted_as_json_with_its_times() {
+        let ok = r#"{"seq":3,"duplicate":false}"#;
+        let (base, server) = serve(vec![(200, ok)]);
+        let hive = Hive::new(&base, "tok").unwrap();
+        hive.segment("m1", "mic", 3, 1200, 2100, Some(1900), "hello Betty")
+            .unwrap();
+        let seen = server.join().unwrap();
+        assert!(
+            seen[0].starts_with("post /api/companion/meetings/m1/segments?channel=mic&seq=3 "),
+            "{}",
+            seen[0]
+        );
+        assert!(seen[0].contains("content-type: application/json"));
+        assert!(seen[0].contains(r#""start_ms":1200"#), "{}", seen[0]);
+        assert!(seen[0].contains(r#""end_ms":2100"#), "{}", seen[0]);
+        assert!(seen[0].contains(r#""speech_end_ms":1900"#), "{}", seen[0]);
+        assert!(seen[0].contains(r#""text":"hello betty""#), "{}", seen[0]);
+    }
+
+    #[test]
+    fn a_text_segment_gap_is_answered_with_the_expected_seq() {
+        let (base, server) = serve(vec![(409, r#"{"error":"gap","expected_seq":7}"#)]);
+        let hive = Hive::new(&base, "tok").unwrap();
+        let err = hive
+            .segment("m1", "call", 3, 0, 99, None, "hi")
+            .unwrap_err();
+        assert!(matches!(err, HiveError::Gap { expected: 7 }), "{err:?}");
+        server.join().unwrap();
     }
 
     #[test]

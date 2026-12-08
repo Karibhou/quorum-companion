@@ -2705,6 +2705,7 @@ dependencies = [
  "ndarray",
  "ort-sys",
  "smallvec",
+ "tracing",
 ]
 
 [[package]]
@@ -3029,6 +3030,7 @@ name = "quorum-companion"
 version = "0.2.0"
 dependencies = [
  "keyring",
+ "ndarray",
  "nnnoiseless",
  "ort",
  "reqwest 0.12.28",

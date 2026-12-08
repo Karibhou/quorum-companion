@@ -21,6 +21,7 @@ mod audio;
 mod denoise;
 mod diagnostics;
 mod hive;
+mod parakeet;
 mod settings;
 mod smart_turn;
 mod speech;
@@ -43,6 +44,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use audio::{Channel, Chunker};
 use diagnostics::{Component, Kind};
 use hive::{Hive, HiveError, Speech, StartRequest};
+use parakeet::TextSegment;
 
 const HELPER: &str = "quorum-capture";
 /// What to check when the helper stops on its own.
@@ -105,6 +107,14 @@ fn reserve_start(starting: &Arc<AtomicBool>) -> Option<StartGuard> {
         .map(|_| StartGuard(starting.clone()))
 }
 
+/// What leaves the computer for one captured frame: an audio chunk (today's pipeline) or, with
+/// local transcription on, a text segment the companion transcribed itself.
+#[derive(Debug)]
+enum Outbound {
+    Audio(Channel, Vec<u8>),
+    Text(TextSegment),
+}
+
 #[derive(Clone, Serialize)]
 struct SettingsView {
     hive_url: String,
@@ -115,6 +125,7 @@ struct SettingsView {
     noise_suppression: bool,
     vad_threshold: f32,
     smart_turn: bool,
+    transcribe_locally: bool,
     has_token: bool,
 }
 
@@ -133,6 +144,11 @@ struct SessionView {
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     app.path().app_config_dir().map_err(|e| e.to_string())
+}
+
+/// The bundle's resource directory (where the ONNX Runtime library lives on this OS).
+fn resource_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    app.path().resource_dir().map_err(|e| e.to_string())
 }
 
 fn helper_path() -> Result<PathBuf, String> {
@@ -241,6 +257,7 @@ fn get_settings(app: AppHandle) -> Result<SettingsView, String> {
         noise_suppression: s.noise_suppression,
         vad_threshold: s.vad_threshold,
         smart_turn: s.smart_turn,
+        transcribe_locally: s.transcribe_locally,
         has_token,
     })
 }
@@ -257,6 +274,7 @@ fn save_settings(
     noise_suppression: bool,
     vad_threshold: f32,
     smart_turn: bool,
+    transcribe_locally: bool,
     token: Option<String>,
 ) -> Result<SettingsView, String> {
     let url = hive::validate_base(&hive_url).map_err(|e| e.to_string())?;
@@ -272,12 +290,25 @@ fn save_settings(
             noise_suppression,
             vad_threshold: vad_threshold.clamp(0.0, 1.0),
             smart_turn,
+            transcribe_locally,
         },
     )?;
     if let Some(t) = token {
         settings::set_token(&url, &t)?;
     }
     get_settings(app)
+}
+
+/// Whether the local-transcription model is already on this computer, and how big it is, so the
+/// setting can say what turning it on will download.
+#[tauri::command]
+fn parakeet_status(app: AppHandle) -> Result<serde_json::Value, String> {
+    let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let dir = parakeet::model_dir(&data);
+    Ok(serde_json::json!({
+        "downloaded": parakeet::is_downloaded(&dir),
+        "total_bytes": parakeet::TOTAL_BYTES,
+    }))
 }
 
 #[tauri::command]
@@ -384,6 +415,24 @@ fn start_blocking(
     let hive = Arc::new(client(&app)?);
     let saved = settings::load(&config_dir(&app)?);
     let speech_allowed = speech::allowed_field(speech_tick, &saved.speech_device);
+    // Local transcription (spike B, off by default): the model is fetched and loaded before the
+    // meeting starts, so a person who cannot use it knows at once and no meeting is left open.
+    // Nothing is captured yet, so this cannot send anything anywhere.
+    let local = saved.transcribe_locally.then(|| {
+        let data = app.path().app_data_dir().map_err(|e| e.to_string())?;
+        let resource = resource_dir(&app)?;
+        let paths = parakeet::Paths::new(&data, &resource);
+        let progress_app = app.clone();
+        let engine = parakeet::prepare(&paths, |p| {
+            let _ = progress_app.emit("parakeet-download", p.percent);
+        })?;
+        Ok::<parakeet::Engine, String>(engine)
+    });
+    let local = match local {
+        Some(Ok(engine)) => Some(engine),
+        Some(Err(e)) => return Err(e),
+        None => None,
+    };
     let meeting = match hive.start(&StartRequest {
         title: &title,
         app: &app_name,
@@ -423,7 +472,6 @@ fn start_blocking(
         .map(|e| spawn_helper_log(app.clone(), e));
     let stop = Arc::new(AtomicBool::new(false));
 
-    let (tx, rx) = mpsc::sync_channel::<(Channel, Vec<u8>)>(SEND_QUEUE);
     // The early end-of-turn hook (turn.rs), only when the person turned smart-turn on. The
     // default is off and the consented scorecard on hivecommons/hive#21472 governs enabling
     // it; the worker loads the model on its own thread, so a slow or failed load never delays
@@ -440,6 +488,7 @@ fn start_blocking(
             stop.clone(),
         );
     }
+    let (tx, rx) = mpsc::sync_channel::<Outbound>(SEND_QUEUE);
     spawn_reader(
         app.clone(),
         stdout,
@@ -448,6 +497,7 @@ fn start_blocking(
         stop.clone(),
         denoise::FilterConfig::from_settings(saved.noise_suppression, saved.vad_threshold),
         early_turn,
+        local,
     );
     spawn_sender(app.clone(), hive.clone(), meeting.id.clone(), rx);
     let barge = Arc::new(speech::Barge::new(speech::barge_in_enabled()));
@@ -523,15 +573,19 @@ fn spawn_helper_log(app: AppHandle, stderr: std::process::ChildStderr) -> Receiv
 }
 
 /// Reads helper frames into per-channel chunks for the sender; at the end of the stream (the
-/// helper stopped) the remaining audio is flushed.
+/// helper stopped) the remaining audio is flushed. With local transcription on, the filtered PCM
+/// goes to the local pipeline instead of the chunker: utterances are transcribed on this
+/// computer and only their text is queued for the sender.
+#[allow(clippy::too_many_arguments)]
 fn spawn_reader(
     app: AppHandle,
     stdout: std::process::ChildStdout,
     last_log: Option<Receiver<String>>,
-    tx: SyncSender<(Channel, Vec<u8>)>,
+    tx: SyncSender<Outbound>,
     stop: Arc<AtomicBool>,
     filter: denoise::FilterConfig,
     mut early_turn: Option<turn::EarlyTurn>,
+    local: Option<parakeet::Engine>,
 ) {
     thread::spawn(move || {
         let mut reader = BufReader::new(stdout);
@@ -551,6 +605,30 @@ fn spawn_reader(
                 VAD_UNAVAILABLE,
             );
         }
+        // The segmenters are built here, on the capture thread (Silero keeps raw pointers that
+        // must not cross threads); the engine was loaded before the meeting started. The
+        // pipeline lives only on this thread, so it needs no Arc.
+        let local = local.and_then(|engine| {
+            let threshold = filter.vad_threshold;
+            match parakeet::LocalTranscription::new(engine, threshold) {
+                Ok(pipeline) => Some(Mutex::new(pipeline)),
+                Err(e) => {
+                    // The person asked for local transcription and it cannot run: end the
+                    // session rather than silently uploading the audio instead.
+                    let message = format!("local transcription stopped: {e}");
+                    let _ = app.emit("capture-error", &message);
+                    fault(
+                        &app,
+                        Component::Capture,
+                        Kind::Internal,
+                        "local transcription",
+                        &message,
+                    );
+                    stop_session(&app, true);
+                    None
+                }
+            }
+        });
         loop {
             match audio::read_frame(&mut reader) {
                 Ok(Some((channel, pcm))) => {
@@ -563,16 +641,39 @@ fn spawn_reader(
                     if let Some(early) = early_turn.as_mut() {
                         early.push(channel, &filtered);
                     }
-                    for chunk in chunkers.entry(channel).or_default().push(&filtered) {
-                        if tx.try_send((channel, chunk)).is_err() {
-                            let _ = app.emit("capture-warning", QUEUE_FULL);
-                            fault(
-                                &app,
-                                Component::Send,
-                                Kind::Internal,
-                                "queue audio",
-                                QUEUE_FULL,
-                            );
+                    match &local {
+                        Some(pipeline) => {
+                            let segments = pipeline
+                                .lock()
+                                .ok()
+                                .map(|mut p| p.push(channel, &filtered))
+                                .unwrap_or_default();
+                            for segment in segments {
+                                if tx.try_send(Outbound::Text(segment)).is_err() {
+                                    let _ = app.emit("capture-warning", QUEUE_FULL);
+                                    fault(
+                                        &app,
+                                        Component::Send,
+                                        Kind::Internal,
+                                        "queue text segment",
+                                        QUEUE_FULL,
+                                    );
+                                }
+                            }
+                        }
+                        None => {
+                            for chunk in chunkers.entry(channel).or_default().push(&filtered) {
+                                if tx.try_send(Outbound::Audio(channel, chunk)).is_err() {
+                                    let _ = app.emit("capture-warning", QUEUE_FULL);
+                                    fault(
+                                        &app,
+                                        Component::Send,
+                                        Kind::Internal,
+                                        "queue audio",
+                                        QUEUE_FULL,
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -594,15 +695,45 @@ fn spawn_reader(
         // Filters buffer up to one 32 ms window; flush their tails before the chunks' last part.
         for (channel, mut f) in filters {
             let rest = f.flush();
-            if !rest.is_empty() {
-                for chunk in chunkers.entry(channel).or_default().push(&rest) {
-                    let _ = tx.try_send((channel, chunk));
+            if rest.is_empty() {
+                continue;
+            }
+            match &local {
+                Some(pipeline) => {
+                    let segments = pipeline
+                        .lock()
+                        .ok()
+                        .map(|mut p| p.push(channel, &rest))
+                        .unwrap_or_default();
+                    for segment in segments {
+                        let _ = tx.try_send(Outbound::Text(segment));
+                    }
+                }
+                None => {
+                    for chunk in chunkers.entry(channel).or_default().push(&rest) {
+                        let _ = tx.try_send(Outbound::Audio(channel, chunk));
+                    }
                 }
             }
         }
-        for (channel, mut c) in chunkers {
-            if let Some(rest) = c.flush() {
-                let _ = tx.send((channel, rest));
+        match &local {
+            Some(pipeline) => {
+                // The capture stopped, so the open utterances are transcribed and sent whole.
+                let segments = pipeline
+                    .lock()
+                    .ok()
+                    .map(|mut p| p.flush())
+                    .unwrap_or_default();
+                for segment in segments {
+                    let _ = tx.send(Outbound::Text(segment));
+                }
+            }
+            None => {
+                for (channel, mut c) in chunkers {
+                    if let Some(rest) = c.flush() {
+                        let _ = tx.send(Outbound::Audio(channel, rest));
+                    }
+                }
             }
         }
         let reason = || last_log.and_then(|rx| rx.recv_timeout(LAST_LOG_WAIT).ok());
@@ -634,21 +765,35 @@ fn stopped_on_its_own(
     Some(capture_stopped(last_log().as_deref()))
 }
 
-/// Posts chunks in order per channel. A gap answer moves the channel to the seq the hive wants
-/// (the audio in between is lost, not resent); network errors are retried a few times.
-fn spawn_sender(
-    app: AppHandle,
-    hive: Arc<Hive>,
-    meeting_id: String,
-    rx: Receiver<(Channel, Vec<u8>)>,
-) {
+/// Posts chunks and text segments in order per channel. A gap answer moves the channel to the
+/// seq the hive wants (the audio in between is lost, not resent); network errors are retried a
+/// few times.
+fn spawn_sender(app: AppHandle, hive: Arc<Hive>, meeting_id: String, rx: Receiver<Outbound>) {
     thread::spawn(move || {
         let mut seqs: HashMap<Channel, u64> = HashMap::new();
-        for (channel, pcm) in rx {
+        for outbound in rx {
+            let (channel, operation) = match &outbound {
+                Outbound::Audio(channel, _) => (*channel, "audio send"),
+                Outbound::Text(segment) => (segment.channel, "text segment"),
+            };
             let seq = seqs.entry(channel).or_insert(0);
             let mut attempt = 0;
             loop {
-                match hive.audio(&meeting_id, channel.as_str(), *seq, pcm.clone()) {
+                let result = match &outbound {
+                    Outbound::Audio(channel, pcm) => {
+                        hive.audio(&meeting_id, channel.as_str(), *seq, pcm.clone())
+                    }
+                    Outbound::Text(segment) => hive.segment(
+                        &meeting_id,
+                        segment.channel.as_str(),
+                        *seq,
+                        segment.start_ms,
+                        segment.end_ms,
+                        Some(segment.speech_end_ms),
+                        &segment.text,
+                    ),
+                };
+                match result {
                     Ok(()) => {
                         *seq += 1;
                         break;
@@ -658,8 +803,15 @@ fn spawn_sender(
                             &app,
                             Component::Send,
                             Kind::Gap,
-                            "audio send",
-                            &format!("chunk out of order; the hive expects {expected}"),
+                            operation,
+                            &format!(
+                                "{} out of order; the hive expects {expected}",
+                                if matches!(outbound, Outbound::Text(_)) {
+                                    "segment"
+                                } else {
+                                    "chunk"
+                                }
+                            ),
                             0,
                             None,
                         );
@@ -671,7 +823,7 @@ fn spawn_sender(
                             &app,
                             Component::Send,
                             Kind::Network,
-                            "audio send",
+                            operation,
                             "cannot reach the hive",
                             attempt,
                             None,
@@ -685,7 +837,7 @@ fn spawn_sender(
                             &app,
                             Component::Send,
                             kind,
-                            "audio send",
+                            operation,
                             &error,
                             attempt,
                             status,
@@ -1041,6 +1193,7 @@ fn main() {
             current_session,
             start_capture,
             stop_capture,
+            parakeet_status,
             recent_diagnostics
         ])
         .setup(|app| {

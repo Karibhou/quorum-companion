@@ -42,6 +42,11 @@ pub struct Settings {
     /// the usual pause, as with this off.
     #[serde(default)]
     pub smart_turn: bool,
+    /// Transcribe on this computer (Parakeet, spike B) and send text segments instead of the
+    /// audio, so the hive needs no transcription service and no audio leaves the laptop. Off by
+    /// default: the audio is uploaded for transcription on the hive, as it always was.
+    #[serde(default)]
+    pub transcribe_locally: bool,
 }
 
 fn default_true() -> bool {
@@ -65,6 +70,7 @@ pub fn load(dir: &Path) -> Settings {
             listening_chime: true,
             noise_suppression: true,
             vad_threshold: default_vad_threshold(),
+            transcribe_locally: false,
             ..Settings::default()
         })
 }
@@ -119,6 +125,7 @@ mod tests {
             noise_suppression: false,
             vad_threshold: 0.7,
             smart_turn: true,
+            transcribe_locally: true,
         };
         save(&dir, &s).unwrap();
         assert_eq!(load(&dir), s);
@@ -135,6 +142,8 @@ mod tests {
             load(&dir).vad_threshold,
             crate::denoise::DEFAULT_VAD_THRESHOLD
         );
+        // ...and local transcription stays off until the person turns it on.
+        assert!(!load(&dir).transcribe_locally);
         // A missing file gets the same defaults.
         let fresh = std::env::temp_dir().join(format!("qc-settings-fresh-{}", std::process::id()));
         let _ = fs::remove_dir_all(&fresh);
