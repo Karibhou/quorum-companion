@@ -83,6 +83,27 @@ pub fn report(probability: Result<f32, String>, threshold: f32) -> Report {
     }
 }
 
+/// Which smart-turn scoring errors of one session get a diagnostics record: only the first, so a
+/// model that fails on every pause leaves one line in the bounded log instead of pushing the
+/// session's other faults out of it.
+#[derive(Debug, Default)]
+pub struct ScoringFaults {
+    recorded: bool,
+}
+
+impl ScoringFaults {
+    /// The error worth recording for this score, if any: the session's first scoring error.
+    pub fn first<'a>(&mut self, probability: &'a Result<f32, String>) -> Option<&'a str> {
+        match probability {
+            Err(error) if !self.recorded => {
+                self.recorded = true;
+                Some(error)
+            }
+            _ => None,
+        }
+    }
+}
+
 /// The operating threshold: `COMPLETE_THRESHOLD`, or `QUORUM_COMPANION_SMART_TURN_THRESHOLD` when
 /// it parses, clamped to 0..=1.
 pub fn complete_threshold() -> f32 {
@@ -245,6 +266,18 @@ impl Gate {
 mod tests {
     use super::*;
     use std::sync::mpsc::{self, TryRecvError};
+
+    #[test]
+    fn only_the_first_scoring_error_of_a_session_is_recorded() {
+        let mut faults = ScoringFaults::default();
+        assert_eq!(faults.first(&Ok(0.9)), None);
+        assert_eq!(
+            faults.first(&Err("running smart-turn: bad input".to_string())),
+            Some("running smart-turn: bad input")
+        );
+        assert_eq!(faults.first(&Err("again".to_string())), None);
+        assert_eq!(faults.first(&Ok(0.1)), None);
+    }
 
     /// PCM of `ms` of speech: every sample at full 6000, so every frame's RMS is 6000, well over
     /// the 500 speech threshold, and the pattern the tail ends up carrying does not matter here.

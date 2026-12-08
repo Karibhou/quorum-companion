@@ -855,12 +855,13 @@ fn spawn_sender(app: AppHandle, hive: Arc<Hive>, meeting_id: String, rx: Receive
 /// calls complete, as the additive turn signal (hive.rs `turn`). The model loads on this thread:
 /// when the ONNX Runtime or the model cannot load, the person is told once and every hint is
 /// dropped, so turns end at the usual pause, exactly as with smart-turn off (the fallback; the
-/// reader keeps running regardless). A scoring error holds that one pause the same way. One
-/// failed report ends the signaling for the session: a hint is only worth anything inside the
-/// pause it names, so there is nothing to retry, and a hive that predates the signal (404 or
-/// 405, `turn_unsupported`) is simply never asked again, without a warning or a fault. Nothing
-/// else about the session changes. The worker stops with the session, so a hint still in flight
-/// when the person pressed Stop is never sent.
+/// reader keeps running regardless). A scoring error holds that one pause the same way; the
+/// session's first one is also recorded in the diagnostics log, so a model that never scores is
+/// visible there. One failed report ends the signaling for the session: a hint is only worth
+/// anything inside the pause it names, so there is nothing to retry, and a hive that predates the
+/// signal (404 or 405, `turn_unsupported`) is simply never asked again, without a warning or a
+/// fault. Nothing else about the session changes. The worker stops with the session, so a hint
+/// still in flight when the person pressed Stop is never sent.
 fn spawn_turn(
     app: AppHandle,
     api: Arc<Hive>,
@@ -886,11 +887,22 @@ fn spawn_turn(
             }
         };
         let threshold = turn::complete_threshold();
+        let mut scoring_faults = turn::ScoringFaults::default();
         for hint in rx {
             if stop.load(Ordering::SeqCst) {
                 return;
             }
-            match turn::report(model.probability(&hint.audio), threshold) {
+            let probability = model.probability(&hint.audio);
+            if let Some(error) = scoring_faults.first(&probability) {
+                fault(
+                    &app,
+                    Component::Capture,
+                    Kind::Internal,
+                    "score smart-turn",
+                    error,
+                );
+            }
+            match turn::report(probability, threshold) {
                 turn::Report::Hold => {}
                 turn::Report::Complete(probability) => {
                     if let Err(e) =
