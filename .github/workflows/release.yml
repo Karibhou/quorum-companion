@@ -21,6 +21,8 @@ jobs:
   macos:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: macos-15
+    outputs:
+      signing: ${{ steps.verify-signature.outputs.signing }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,7 +49,16 @@ jobs:
           P12_PASSWORD: ${{ secrets.MACOS_SIGNING_P12_PASSWORD }}
           IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
         run: |
-          if [ -n "$P12" ] && [ -n "$IDENTITY" ]; then
+          # All three or none: a partial set would silently ship ad-hoc while the owner
+          # believes the stable identity is in use (runbooks/macos-signing.md).
+          set_count=0
+          for v in "$P12" "$P12_PASSWORD" "$IDENTITY"; do [ -n "$v" ] && set_count=$((set_count + 1)); done
+          if [ "$set_count" -ne 0 ] && [ "$set_count" -ne 3 ]; then
+            echo "only ${set_count} of MACOS_SIGNING_P12, MACOS_SIGNING_P12_PASSWORD, MACOS_SIGNING_IDENTITY are set: set all three or none" >&2
+            exit 1
+          fi
+          if [ "$set_count" -eq 3 ]; then
+            echo "QC_EXPECT_STABLE_SIGNATURE=1" >> "$GITHUB_ENV"
             {
               echo "APPLE_CERTIFICATE=$P12"
               echo "APPLE_CERTIFICATE_PASSWORD=$P12_PASSWORD"
@@ -58,6 +69,27 @@ jobs:
             echo "no signing secrets: ad-hoc signature (macOS may ask for permissions again after an update)"
           fi
       - run: scripts/build-macos.sh
+      - name: Verify the signature and its designated requirement
+        id: verify-signature
+        run: |
+          set -euo pipefail
+          app="src-tauri/target/aarch64-apple-darwin/release/bundle/macos/Quorum Companion.app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          codesign -dvv "$app" 2>&1 | grep -E '^(Identifier|Authority|Signature|TeamIdentifier)=' || true
+          requirement="$(codesign -d -r- "$app" 2>&1 | grep '^designated =>' || true)"
+          echo "$requirement"
+          # A stable identity gives `identifier "..." and certificate leaf = H"..."`; ad-hoc gives `cdhash H"..."`.
+          if grep -q 'certificate leaf' <<< "$requirement"; then
+            signing=stable
+          else
+            signing=adhoc
+          fi
+          if [ "${QC_EXPECT_STABLE_SIGNATURE:-}" = 1 ] && [ "$signing" != stable ]; then
+            echo "signing secrets are set but the app's designated requirement has no certificate leaf: the stable identity was not applied" >&2
+            exit 1
+          fi
+          echo "signing=$signing" >> "$GITHUB_OUTPUT"
+          echo "macOS signature: $signing"
       - name: Zip the app
         run: |
           set -euo pipefail
@@ -201,6 +233,12 @@ jobs:
       - name: Publish the release
         env:
           GH_TOKEN: ${{ github.token }}
+          MACOS_SIGNING: ${{ needs.macos.outputs.signing }}
         run: |
+          if [ "$MACOS_SIGNING" = stable ]; then
+            macos_signing="signed with the project's stable self-signed certificate (not notarized), so Screen & System Audio Recording and Microphone grants survive later updates signed with it; on first launch use System Settings, Privacy & Security, Open Anyway"
+          else
+            macos_signing="ad-hoc signed (macOS may ask again for Screen & System Audio Recording and Microphone after an update), on first launch use System Settings, Privacy & Security, Open Anyway"
+          fi
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" \
-            --notes "macOS (Apple silicon, 14.2+): ad-hoc signed, on first launch use System Settings, Privacy & Security, Open Anyway. Windows (x64, Windows 10 2004+): unsigned .msi or portable .zip, SmartScreen asks once (More info, Run anyway). Linux (x86_64, PipeWire with WirePlumber): .deb or AppImage. See the README for the permissions each asks for. EXPERIMENTAL: the Windows and Linux builds are prototypes that have not yet been verified on a real call (see docs/verify-windows.md and docs/verify-linux.md); expect problems, and use macOS for real meetings. The Windows and Linux assets are only attached when their builds succeeded. SHA256SUMS covers every attached file."
+            --notes "macOS (Apple silicon, 14.2+): ${macos_signing}. Windows (x64, Windows 10 2004+): unsigned .msi or portable .zip, SmartScreen asks once (More info, Run anyway). Linux (x86_64, PipeWire with WirePlumber): .deb or AppImage. See the README for the permissions each asks for. EXPERIMENTAL: the Windows and Linux builds are prototypes that have not yet been verified on a real call (see docs/verify-windows.md and docs/verify-linux.md); expect problems, and use macOS for real meetings. The Windows and Linux assets are only attached when their builds succeeded. SHA256SUMS covers every attached file."
