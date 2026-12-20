@@ -1,6 +1,6 @@
 # Verify on Linux
 
-Status of the Linux build: prototype, built in CI, never run on a real call. This is the exact human procedure that closes [hivecommons/hive#18661](https://github.com/hivecommons/hive/issues/18661). Record each result in the template at the end and paste it into the issue.
+Status of the Linux build: prototype, built in CI and shipped in every release, never run on a real call. This is the exact human procedure that verifies it. Record each result in the template at the end and paste it into a [platform verification issue](https://github.com/hivecommons/quorum-companion/issues/new?template=platform-verification.yml) (see [earlier reports](https://github.com/hivecommons/quorum-companion/issues?q=is%3Aissue+in%3Atitle+%22Platform+verification%22)). If you only want to use the companion on Linux, open the same form and say so: that request is what the maintainers wait for before investing further (the earlier tracker, [hivecommons/hive#18661](https://github.com/hivecommons/hive/issues/18661), was closed until someone asks).
 
 ## Setup
 
@@ -31,7 +31,7 @@ Status of the Linux build: prototype, built in CI, never run on a real call. Thi
 6. Betty's consent notice and replies appear in the companion window and in the hive meeting panel.
 7. Stop, then a second capture ended with "betty leave" in the call: both end capture and the indicator clears.
 
-## Results template (paste into hive#18661)
+## Results template (paste into a platform verification issue)
 
 ```
 Linux verification

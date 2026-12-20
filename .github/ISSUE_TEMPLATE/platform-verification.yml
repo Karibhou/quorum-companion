@@ -1,0 +1,43 @@
+name: Windows or Linux real-call verification
+description: Paste a verification result, or say you want to use the companion on Windows or Linux.
+title: "Platform verification: "
+labels: ["help wanted"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        The Windows and Linux builds ship in every release but have not yet been verified on a real call.
+        Use this form either to paste the results of [Verify on Windows](https://github.com/hivecommons/quorum-companion/blob/main/docs/verify-windows.md) / [Verify on Linux](https://github.com/hivecommons/quorum-companion/blob/main/docs/verify-linux.md), or just to say you want to use the companion there.
+        A request to use it is the signal the maintainers wait for before investing further, so a short one is welcome.
+        Never paste a companion token.
+  - type: dropdown
+    id: platform
+    attributes:
+      label: Platform
+      options:
+        - Windows
+        - Linux
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: What is this?
+      options:
+        - Verification result (I ran the procedure)
+        - I want to use the companion on this platform
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: OS version and meeting apps
+      description: "For example: Windows 11 23H2, Zoom and Teams; or Ubuntu 24.04, GNOME Wayland, PipeWire 1.0.5, Zoom."
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Results template
+      description: For a verification result, paste the filled-in template from the end of the verify doc. Otherwise leave this empty or describe your use.
+      render: text

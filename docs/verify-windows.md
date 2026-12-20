@@ -1,6 +1,6 @@
 # Verify on Windows
 
-Status of the Windows build: prototype, built in CI, never run on a real call. This is the exact human procedure that closes [hivecommons/hive#18660](https://github.com/hivecommons/hive/issues/18660). Do every step; record each result in the template at the end and paste it into the issue.
+Status of the Windows build: prototype, built in CI and shipped in every release, never run on a real call. This is the exact human procedure that verifies it. Do every step; record each result in the template at the end and paste it into a [platform verification issue](https://github.com/hivecommons/quorum-companion/issues/new?template=platform-verification.yml) (see [earlier reports](https://github.com/hivecommons/quorum-companion/issues?q=is%3Aissue+in%3Atitle+%22Platform+verification%22)). If you only want to use the companion on Windows, open the same form and say so: that request is what the maintainers wait for before investing further (the earlier tracker, [hivecommons/hive#18660](https://github.com/hivecommons/hive/issues/18660), was closed until someone asks).
 
 ## Setup
 
@@ -37,7 +37,7 @@ Status of the Windows build: prototype, built in CI, never run on a real call. T
 - If capture fails, note the exact on-screen error and whether `quorum-capture.exe` is running in Task Manager.
 - Windows 10 below 2004 must show a clear unsupported message instead of a silent failure (optional check on an old build).
 
-## Results template (paste into hive#18660)
+## Results template (paste into a platform verification issue)
 
 ```
 Windows verification
