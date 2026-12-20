@@ -134,6 +134,20 @@ Paths 1 and 2 are judged on the same consented real fixture that #148 asks for (
 
 Without headphones the microphone also hears the speakers, so the call can be transcribed twice. v1 recommends headphones. A later version can use voice processing on the microphone input (AVAudioEngine `setVoiceProcessingEnabled`) or drop `mic` segments that duplicate a `call` segment.
 
+#### Echo decision
+
+Nothing tracked that "later version". The speech filter does not remove echo (see "Speech filter"). In SPIKE-A's laptop-speakers case (a copy delayed by 250 ms at 0.5 gain), today's pipeline, quorum-gate and the companion pipeline all give the same result. The same echo is one reason barge-in stays off (#154), because quorum's trigger hears it on the companion's `mic` stream. The decision is now tracked on [#159](https://github.com/hivecommons/quorum-companion/issues/159). There are three paths:
+
+1. **Voice processing at capture.** Echo cancellation runs on the microphone input in each capture helper: AVAudioEngine `setVoiceProcessingEnabled` on macOS, and the WASAPI and PipeWire counterparts on Windows and Linux. The echo is gone before the speech filter sees the mic. The three platforms share no single API, so this is three separate pieces of work behind the same frame protocol. It also changes the person's own microphone audio (gain and the RNNoise input), and the speech-filter numbers would need measuring again.
+2. **Cross-channel duplicate suppression.** The companion compares the `mic` channel against the `call` channel and stops counting mic audio that only repeats the call. This works the same on every platform, and it leaves the frame protocol unchanged. Where it applies depends on the mode:
+   - With local transcription on, the companion already cuts utterances (`src/parakeet/segment.rs`), so it can drop a `mic` utterance that duplicates a `call` one before `POST .../segments`.
+   - With PCM upload (the default), utterances are cut in quorum (`src/companion/segmenter.ts`), not in the companion. So the companion-side form sends the matching `mic` windows as digital silence, exactly as the speech filter does, and the upload contract stays the same. The other way is to do the check in quorum's segmenter, which is a contract change, and a contract change goes to the hive and quorum docs first.
+
+   A plain time-overlap rule would also drop the person's real speech whenever they talk over someone in the call. So the match needs a similarity test between the two channels (for example, correlation at the speaker-to-microphone delay), not just overlapping times.
+3. **Stay headphones-only on purpose.** Headphones stay the documented answer, and echo suppression stays out of scope. #154 then records echo as an accepted cause of false barge-in fires.
+
+Paths 1 and 2 are judged on the consented real fixture that #148 asks for. Its laptop-speakers case is already on that list (see "Early end-of-turn (smart-turn)", "Enablement decision"). The fixture counts duplicated `call` speech that is left in `mic`, and the person's own speech that is wrongly removed. Path 1 can start with a cheap macOS-only experiment, since it is one call on the v1 platform. Until #159 is decided, v1 recommends headphones and nothing in the capture or upload path changes.
+
 ## Linux capture module
 
 `capture/linux` is a small Rust binary (no libpipewire binding), bundled as the Tauri sidecar `quorum-capture`. It speaks the same CLI and frame protocol as the macOS helper (`detect | list | capture <app>`, `[channel][len][16 kHz mono s16le]`); the app id is a short executable name (`zoom`, `teams-for-linux`, `chrome`, `firefox`, ...), matched against PipeWire's `application.process.binary` and `/proc`.
@@ -171,4 +185,4 @@ Mitigation:
 
 ## Not in v1
 
-Linux on aarch64, Windows on Arm, Intel Macs, automatic echo suppression, auto-start at login, a menu-bar-only mode.
+Linux on aarch64, Windows on Arm, Intel Macs, automatic echo suppression (tracked on [#159](https://github.com/hivecommons/quorum-companion/issues/159), see "Echo decision"), auto-start at login, a menu-bar-only mode.
