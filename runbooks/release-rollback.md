@@ -11,6 +11,12 @@ There is no in-app updater: an installed copy only changes when a person
 reinstalls. A rollback therefore means stopping new installs of the bad
 version and telling people how to go back, then fixing forward.
 
+Nothing reaches a copy that is already installed: the app does not check for
+new versions, so "telling people" means release notes, the issue tracker and
+the hive. Whether the app should learn about new versions is tracked on
+[#165](https://github.com/hivecommons/quorum-companion/issues/165) (see
+"Update path decision" in `docs/design.md`).
+
 ## Rules
 
 - **Never delete an older release or its assets.** The cask rollback in

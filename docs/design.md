@@ -183,6 +183,28 @@ Mitigation:
 - GitHub Release per tag `vX.Y.Z`: `QuorumCompanion-X.Y.Z-macos-arm64.dmg`, `.zip`, `QuorumCompanion-X.Y.Z-windows-x64.msi`, `.zip` (portable: the app, `quorum-capture.exe`, and a `smart-turn/` folder containing `onnxruntime.dll`, `smart-turn-v3.2-cpu.onnx`, `onnxruntime-LICENSE.txt`, and `onnxruntime-ThirdPartyNotices.txt`), `QuorumCompanion-X.Y.Z-linux-x64.deb`, `QuorumCompanion-X.Y.Z-linux-x64.AppImage` and `SHA256SUMS`. Windows and Linux builds are unsigned.
 - Homebrew cask `quorum-companion` in `hivecommons/homebrew-hive`, pointing at the release zip with its sha256, `depends_on macos: ">= :sonoma"`, with caveats describing Open Anyway and the two permissions.
 
+### Updates
+
+There is no in-app updater, and the app never checks for a new version. An installed copy changes only when the person installs a new release: `brew upgrade --cask hivecommons/hive/quorum-companion`, or a new `.dmg`, `.zip`, `.msi`, `.deb` or AppImage from Releases. So a fix reaches nobody until they update by hand. That includes the security and privacy fixes under "Unreleased" in `CHANGELOG.md`: no redirect-following on hive requests (#32), and the Parakeet model checked by SHA-256 (#113, #114). It also includes a dependency CVE that Dependabot (#64) fixed. The rollback runbook (`runbooks/release-rollback.md`) assumes the project can tell people about a bad version, but it has no way to reach installed copies.
+
+#### Update path decision
+
+The decision is tracked on [#165](https://github.com/hivecommons/quorum-companion/issues/165). There are three paths:
+
+1. **Version check and notice, nothing installed.** At most once per launch, the app asks GitHub's releases API for the latest release (`GET /repos/hivecommons/quorum-companion/releases/latest`). It compares that tag with its own `version` from `src-tauri/tauri.conf.json`. If the tag is newer, the app shows "a new version is available" with a link to the release. It never downloads or installs anything, and it stays silent when it is offline or the request fails.
+   - It needs no signing and no new release assets. It works the same on every platform and install method, and Homebrew users are pointed at `brew upgrade`.
+   - `releases/latest` skips pre-releases. So the runbook's containment step (demote the bad release to pre-release, mark the last good one Latest) would also stop the notice from offering the bad version.
+   - The request goes to GitHub, not to the hive, so GitHub sees the person's IP address and that they run the companion. The check should therefore be visible and easy to turn off in **Settings**.
+   - It should use the same no-redirect HTTPS client as the hive requests (#32). It sends no token and no hive URL.
+   - GitHub allows unauthenticated clients 60 requests an hour per IP address, which is far more than one check per launch needs.
+2. **Full auto-updater.** This is the Tauri updater plugin with a signed update manifest and update artifacts for each platform (`createUpdaterArtifacts`). The plugin's own update-signing key is separate from OS code signing, and losing it strands every installed copy. So it needs key custody and a rollback plan for the updater itself.
+   - On macOS, an update that replaces an ad-hoc-signed app looks like a new app, so the person would have to grant the permissions again after every silent update (see "Signing and permissions"). This path therefore depends on the signing identity decided on #153.
+   - The Homebrew cask would need `auto_updates true`.
+   - On Linux the plugin updates the AppImage but not the `.deb`.
+3. **Manual updates only, on purpose.** The README's install sections say how to update (`brew upgrade`, or reinstall from Releases). The rollback runbook says that containment reaches only new installs, through Releases and homebrew-hive, and never copies that are already installed.
+
+Paths 1 and 3 can be done now. Path 1 also works with whatever #153 decides about signing, and path 2 can follow it later. Until #165 is decided, nothing changes: updates stay manual.
+
 ## Not in v1
 
-Linux on aarch64, Windows on Arm, Intel Macs, automatic echo suppression (tracked on [#159](https://github.com/hivecommons/quorum-companion/issues/159), see "Echo decision"), auto-start at login, a menu-bar-only mode.
+Linux on aarch64, Windows on Arm, Intel Macs, automatic echo suppression (tracked on [#159](https://github.com/hivecommons/quorum-companion/issues/159), see "Echo decision"), auto-start at login, a menu-bar-only mode, an in-app update check or updater (tracked on [#165](https://github.com/hivecommons/quorum-companion/issues/165), see "Update path decision").
