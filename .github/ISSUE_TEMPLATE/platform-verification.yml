@@ -39,5 +39,5 @@ body:
     id: results
     attributes:
       label: Results template
-      description: For a verification result, paste the filled-in template from the end of the verify doc. Otherwise leave this empty or describe your use.
+      description: For a verification result, paste the filled-in template from the end of the verify doc, including the chime, speech filter and Betty's voice rows. Otherwise leave this empty or describe your use.
       render: text

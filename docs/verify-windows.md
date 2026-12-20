@@ -32,7 +32,32 @@ Status of the Windows build: prototype, built in CI and shipped in every release
 2. The prompt names the browser executable (`chrome.exe` or `msedge.exe`). Accept and run steps B3 to B6.
 3. Browsers use an audio helper process: confirm the call audio is still captured (process-tree capture), and a second browser window playing unrelated audio is not transcribed if it is a separate instance.
 
-## D. Failure notes
+## D. Listening chime and speech filter (in one of the calls above)
+
+Both are on by default; leave Settings as installed for the first pass.
+
+1. Chime: say "Betty" and ask a question. Just before she answers you hear her short two-note chime on your speakers or headset (the default output). Ask the other participant: they must NOT hear it in the call. Then turn off "Play Betty's listening chime" in Settings, save, ask again: no chime. Turn it back on. If you never hear it, note your hive's version: a hive that does not send the chime plays nothing (record n/a, not fail).
+2. Speech filter, quiet speech: with "Clean up audio on this computer before sending it" on, speak a sentence quietly, about an arm's length from the microphone. It still appears in the hive transcript.
+3. Speech filter, non-speech: say nothing for about 20 seconds while making steady non-speech noise near the microphone (typing, a fan, tapping the desk), then have the other participant do the same. No transcript line appears for that stretch.
+4. Optional comparison: turn the filter off, save, start a new capture and repeat 2 and 3. Note any difference (for example noise transcribed as words). Turn it back on.
+
+## E. Betty's voice (spoken replies)
+
+This exercises the `outputs` and `play` modes of `quorum-capture.exe` (WASAPI shared-mode playback into one endpoint). Use one of the calls above; Zoom is enough, a second app is welcome.
+
+1. Install [VB-CABLE](https://vb-audio.com/Cable/) and reboot if its installer asks. In the companion's Settings, under Betty's voice, press Refresh: **CABLE Input** is listed (virtual devices first). Choose it in Speak through and save. In the meeting app, choose **CABLE Output** as the microphone.
+2. Missing device: set Speak through back to "Nobody (Betty only writes)" and save. When the consent prompt opens, "Let Betty speak in this call" is disabled. Choose CABLE Input again.
+3. Unticked: accept the prompt (consent box ticked) without ticking "Let Betty speak in this call". Ask Betty a question: she answers in the window only, with no "(spoken)" mark, and nothing plays into the call. Stop.
+4. Ticked: start again, this time ticking "Let Betty speak in this call" (it is never remembered; it is unticked each time the prompt opens). Ask Betty a question. The other participant hears, through your CABLE Output microphone, first a short disclosure that an AI assistant is speaking through your microphone and then Betty's reply. Neither plays on your own speakers. The reply's text appears in the companion window marked "(spoken)".
+5. Played, not failed: after a spoken reply, Betty does not also post the same answer as an unspoken chat line in the window or the hive panel, and `%APPDATA%\dev.hivecommons.quorum-companion\diagnostics.log` has no new `speech` line.
+6. Failure falls back to chat: while a spoken reply is playing (ask for a long answer), press Stop. Betty's answer still reaches you as text in the window or hive panel instead, and the diagnostics log may gain a `speech` line. Optionally, in a new capture with speech ticked, disable CABLE Input in Sound settings before asking: the reply arrives as text, not silence.
+7. Afterwards, choose your real microphone again in the meeting app.
+
+## Not covered
+
+"Verified" covers the steps above with the default settings. It does not cover the off-by-default toggles: "Detect a finished turn early (smart-turn)", "Transcribe on this computer and send text, not audio", and barge-in (`QUORUM_BARGE_IN`, tracked on [#154](https://github.com/hivecommons/quorum-companion/issues/154)), nor a "Speech detection sensitivity" other than the default 0.5. A report that also tries them is welcome under Notes.
+
+## F. Failure notes
 
 - If capture fails, note the exact on-screen error and whether `quorum-capture.exe` is running in Task Manager.
 - Windows 10 below 2004 must show a clear unsupported message instead of a silent failure (optional check on an old build).
@@ -50,6 +75,9 @@ Zoom:  prompt names zoom.exe pass/fail | consent gate pass/fail | call channel p
 Teams: (same fields, ms-teams.exe)
 Meet in Chrome: (same fields, chrome.exe)
 Meet in Edge: (same fields, msedge.exe)
+Chime (app: ): heard before reply pass/fail/n.a. | not heard by other participant pass/fail | off in Settings silences it pass/fail
+Speech filter (on): quiet speech kept pass/fail | non-speech noise not transcribed pass/fail | filter-off comparison: (optional, what changed)
+Betty's voice (app: , VB-CABLE version: ): CABLE Input listed pass/fail | no device disables tick pass/fail | unticked answers in window only pass/fail | disclosure then reply heard by other participant pass/fail | not on own speakers pass/fail | "(spoken)" in window pass/fail | no duplicate chat line, no speech diagnostic pass/fail | Stop mid-reply falls back to text pass/fail
 Notes / errors:
 Verdict: verified on a real call / not verified
 ```
