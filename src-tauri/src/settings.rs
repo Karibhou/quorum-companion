@@ -37,7 +37,7 @@ pub struct Settings {
     pub vad_threshold: f32,
     /// Detect a finished turn early with the in-process smart-turn model (smart_turn.rs) and
     /// tell the hive, so it can answer before the speaker's full pause runs out. Off by
-    /// default: the consented real-fixture scorecard on hivecommons/hive#21472 governs
+    /// default: the consented real-fixture scorecard on quorum-companion#148 governs
     /// enabling it. When the model or its runtime cannot load, or scoring fails, turns end at
     /// the usual pause, as with this off.
     #[serde(default)]

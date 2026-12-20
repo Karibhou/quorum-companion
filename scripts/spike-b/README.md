@@ -23,7 +23,11 @@ scripts/spike-b/score.sh --smoke      # plumbing check on local `say` audio (NOT
 Battery: run `measure.sh` on battery power and read `pmset -g batt` around it; on AC the
 scorecard records the CPU duty cycle instead and says so.
 
-## What waits for the shared fixture (hivecommons/hive#21472)
+## What waits for the shared fixture (hivecommons/quorum-companion#148)
+
+The fixture was first planned on hivecommons/hive#21472, which closed without it. The
+recording and the default it decides are now tracked on #148; see `docs/design.md`,
+"Enablement decision".
 
 ```bash
 scripts/spike-b/score.sh /path/to/fixture-dir

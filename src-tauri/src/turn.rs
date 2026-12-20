@@ -12,7 +12,7 @@
 //! the audio itself is untouched.
 //!
 //! The whole stage sits behind the Settings toggle `smart_turn`, off by default: the consented
-//! real-fixture scorecard on hivecommons/hive#21472 governs enabling it. Whenever the model or its
+//! real-fixture scorecard on quorum-companion#148 governs enabling it. Whenever the model or its
 //! ONNX Runtime cannot load, a scoring call fails, or the hive refuses the signal, no signal is
 //! sent and the turn ends at the usual pause, exactly as with the toggle off: the previous
 //! RMS/silence behavior is both the default and the fallback. The signal itself is additive
@@ -45,7 +45,7 @@ const MAX_SEGMENT_MS: usize = 20_000;
 const SAMPLES_PER_CHUNK: usize = crate::audio::CHUNK_BYTES / 2;
 /// Turn-completion probability at or above which the hook reports the turn complete: the sidecar
 /// quorum runs beside its transcription service uses the same default (quorum
-/// tools/smart-turn/server.py). The consented scorecard on hivecommons/hive#21472 sets the
+/// tools/smart-turn/server.py). The consented scorecard on quorum-companion#148 sets the
 /// operating threshold; until it does, this stays the sidecar's default.
 pub const COMPLETE_THRESHOLD: f32 = 0.5;
 /// Overrides COMPLETE_THRESHOLD for a run, 0..=1; anything unreadable keeps the default.

@@ -5,7 +5,7 @@ Scores the hypotheses the scorecard harness emits (hypotheses.jsonl: one JSON ob
 utterance with `text`, `reference` and `stt_ms`) against their references. With
 --smoke it instead scores a plain reference text file (one line per utterance) against a
 single hypothesis block, for the local `say` smoke test only; the scorecard's accuracy
-numbers come from the shared consented fixture (hivecommons/hive#21472), never from
+numbers come from the shared consented fixture (quorum-companion#148), never from
 synthetic speech.
 
 Usage:

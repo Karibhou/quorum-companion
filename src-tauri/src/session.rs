@@ -154,7 +154,7 @@ pub(crate) fn start_blocking(
     let stop = Arc::new(AtomicBool::new(false));
 
     // The early end-of-turn hook (turn.rs), only when the person turned smart-turn on. The
-    // default is off and the consented scorecard on hivecommons/hive#21472 governs enabling
+    // default is off and the consented scorecard on quorum-companion#148 governs enabling
     // it; the worker loads the model on its own thread, so a slow or failed load never delays
     // the capture, and the audio path is the same either way.
     let (turn_tx, turn_rx) = mpsc::sync_channel(turn::QUEUE);

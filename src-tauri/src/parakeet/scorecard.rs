@@ -10,7 +10,7 @@
 //! - `spike_b_fixture`: the shared fixture (phrase-NN.raw plus transcript.jsonl, the same unit
 //!   `tools/smart-turn/fixture/prepare.sh` in quorum produces), emitting the hypotheses the
 //!   `wer.py` scorer turns into word error rate and hotword recall. Fixture-pending until the
-//!   operator records it (hivecommons/hive#21472).
+//!   operator records it (quorum-companion#148).
 //!
 //! Environment: `QUORUM_SPIKE_B_MODEL_DIR` (model cache; a fresh directory measures the
 //! download), `QUORUM_SPIKE_B_AUDIO` (raw s16le 16 kHz mono test audio), and
@@ -165,7 +165,7 @@ fn spike_b_soak() {
 }
 
 #[test]
-#[ignore = "the spike B scorecard harness; fixture-pending (hivecommons/hive#21472); run by scripts/spike-b/score.sh"]
+#[ignore = "the spike B scorecard harness; fixture-pending (quorum-companion#148); run by scripts/spike-b/score.sh"]
 fn spike_b_fixture() {
     let fixture = std::env::var("QUORUM_SPIKE_B_FIXTURE").expect("QUORUM_SPIKE_B_FIXTURE");
     let dir = PathBuf::from(&fixture);

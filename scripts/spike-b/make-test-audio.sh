@@ -3,7 +3,7 @@
 # synthesizes the lines, afconvert resamples to mono 16 kHz s16le raw PCM. The same lines go to
 # a reference text file, so wer.py can score the pipeline end to end on this machine. This is a
 # smoke test of the harness, not the scorecard's accuracy number: that waits for the shared
-# consented fixture (hivecommons/hive#21472), which this script's output must never replace.
+# consented fixture (quorum-companion#148), which this script's output must never replace.
 # Usage: make-test-audio.sh <out-dir>
 set -euo pipefail
 

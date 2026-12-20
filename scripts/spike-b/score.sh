@@ -2,7 +2,7 @@
 # Scores the shared consented fixture through the local Parakeet pipeline (spike B,
 # hivecommons/hive#21410). FIXTURE-PENDING: the fixture is the one quorum's
 # tools/smart-turn/fixture/prepare.sh produces from the operator's recording
-# (hivecommons/hive#21472): phrase-NN.raw (mono 16 kHz s16le, one per utterance) plus
+# (quorum-companion#148): phrase-NN.raw (mono 16 kHz s16le, one per utterance) plus
 # transcript.jsonl. Until that recording exists this script has nothing to score; the smoke
 # path below proves the plumbing on local `say` audio instead (never a scorecard number).
 # Usage: score.sh <fixture-dir> [MODEL_DIR]   (or: score.sh --smoke [MODEL_DIR])
