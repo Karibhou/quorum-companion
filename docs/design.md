@@ -116,6 +116,20 @@ Auth: a per-user companion token minted in the hive dashboard, sent as `X-Hive-C
 
 When smart-turn is on (see "Early end-of-turn (smart-turn)"), the companion also posts `POST /api/companion/meetings/{id}/turn` after a scored pause; hives that predate the signal answer 404 and the companion stops sending it.
 
+### Barge-in (off by default)
+
+A replies poll may carry `cancel_speech:<clip id>` (quorum's barge-in, quorum `docs/contract.md` "Companion audio"). With `QUORUM_BARGE_IN` set on the companion too (`speech::barge_in_enabled`), `speech::Barge` stops that clip if it is playing and drops it if it is still queued; a cancelled clip is never reported back. Quorum sends the field only with its own `QUORUM_BARGE_IN` set, so the pair is off unless both sides opt in.
+
+#### Enablement decision
+
+Both sides are merged (companion PRs #85 and #86), and the governing hivecommons/hive#21473 closed on 2026-12-06 once its children did, so nothing tracked whether the feature is ever turned on. It stays off because quorum's energy-based trigger still false-fires on echo and noise, and a false cancel makes Betty go silent mid-sentence. The decision is now tracked on [#154](https://github.com/hivecommons/quorum-companion/issues/154), with three paths:
+
+1. Move the trigger to the companion. The speech filter already runs Silero on the `call` channel, which carries the other participants and not Betty's own playback, so it can tell that someone started talking over her; the companion would act on it behind the same paired flag. The `mic` channel still hears the call on laptop speakers (see "Echo"), so it is a weaker signal there. Whether the companion reports the event to the hive or only stops the clip locally decides whether the contract changes, and a contract change goes to the hive and quorum docs first.
+2. Fix quorum's energy trigger in place (echo compensation, hysteresis, a longer confirmation window) and keep the architecture.
+3. Keep barge-in off indefinitely as an experimental pair of flags, and say so here and in the README.
+
+Paths 1 and 2 are judged on the same consented real fixture that #148 asks for (laptop speakers and overlapping speakers are already on its list), counting false cancels as well as missed ones. Until #154 is decided, both flags stay off by default.
+
 ### Echo
 
 Without headphones the microphone also hears the speakers, so the call can be transcribed twice. v1 recommends headphones. A later version can use voice processing on the microphone input (AVAudioEngine `setVoiceProcessingEnabled`) or drop `mic` segments that duplicate a `call` segment.
