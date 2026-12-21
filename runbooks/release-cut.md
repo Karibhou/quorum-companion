@@ -148,6 +148,14 @@ this, as its option A, and this runbook adopts it — cut like this:
    coordinated with the reporter
    ([SECURITY.md](../SECURITY.md), "What to Expect"), and only the credit they
    agreed to appears in the release notes.
+6. **A Windows- or Linux-side fix reopens the signing question.** Those builds
+   are unsigned, so SmartScreen warns against the Windows installer that
+   carries the fix. The first patch cut for such a fix is one of the two events
+   that reopen
+   [#288](https://github.com/hivecommons/quorum-companion/issues/288)
+   ([docs/design.md](../docs/design.md), "Windows and Linux signing
+   decision"): comment there once the release is out. The patch does not wait
+   for that decision.
 
 This is the exception's whole extent: every other release, security fixes
 included when no report is waiting on them, rides the full gate. If the first

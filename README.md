@@ -177,7 +177,7 @@ First launch:
 
 ## Install (Windows)
 
-The app is **unsigned** (the project has no code-signing certificate), so Windows SmartScreen warns once.
+The app is **unsigned** (the project has no code-signing certificate; see [the decision](docs/design.md#windows-and-linux-signing-decision)), so Windows SmartScreen warns once.
 
 - Download `QuorumCompanion-X.Y.Z-windows-x64.msi` from [Releases](https://github.com/hivecommons/quorum-companion/releases) and run it, or unzip the portable `.zip` anywhere and run `Quorum Companion.exe` (keep `quorum-capture.exe` next to it). It needs the WebView2 runtime, which Windows 10 and 11 normally have.
 - SmartScreen says "Windows protected your PC": click **More info**, then **Run anyway**.
