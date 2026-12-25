@@ -21,7 +21,8 @@
 //! always do: on Linux it carries nothing until the meeting app opens an output stream, and
 //! nothing again while the helper follows the app to a new one (#429). So when call audio
 //! resumes further behind the mic than the search reaches, and stays there, its position here is
-//! moved up to the mic's (`realign`). Only this matching history moves, never the audio passed on.
+//! moved to just behind the mic's (`realign`, `REALIGN_BEHIND_D`). Only this matching history
+//! moves, never the audio passed on.
 //!
 //! The search runs at 4 kHz (averages of four samples), where speech keeps its correlation and
 //! the search costs a few million multiply-adds a second.
@@ -55,7 +56,8 @@ const HISTORY_D: usize = MAX_LAG_D + MAX_LEAD_D + WINDOW_D * (HOLD_WINDOWS + 2);
 /// audio delivered in a burst catches up instead, and its position was right all along.
 const STEADY_D: usize = 200 * SAMPLES_PER_MS / DECIMATE;
 /// How far behind the mic a realigned call is put: 100 ms. The two channels' frames arrive with
-/// some jitter, and this keeps the echo inside the search range, whose lead side is short.
+/// some jitter, and this keeps the echo inside the search range, whose lead side is short. It
+/// adds to every later echo's lag, so delays up to about 400 ms are matched after a move.
 const REALIGN_BEHIND_D: usize = 100 * SAMPLES_PER_MS / DECIMATE;
 const BYTES_PER_SAMPLE: usize = 2;
 
@@ -169,9 +171,9 @@ impl EchoSuppressor {
         self.call_base + self.call.len()
     }
 
-    /// Moves the call up to the mic when its newest audio, a frame starting at `from`, is further
-    /// behind than the search reaches and the lag holds. Returns the held mic windows from before
-    /// the call resumed, judged on the call audio there was before the move.
+    /// Moves the call to just behind the mic when its newest audio, a frame starting at `from`, is
+    /// further behind than the search reaches and the lag holds. Returns the held mic windows from
+    /// before the call resumed, judged on the call audio there was before the move.
     fn realign(&mut self, from: usize) -> Vec<(Channel, Vec<u8>)> {
         let mic_end = (self.mic_next + self.mic_window.len()) / DECIMATE;
         let call_end = self.call_end();
@@ -189,7 +191,8 @@ impl EchoSuppressor {
             return Vec::new();
         }
         if behind + STEADY_D / 2 < lagging.behind {
-            // Catching up: time the lag again from here.
+            // Catching up: time the lag again from here. A burst closes the lag by about as much
+            // as it delivers; half of that tells it from the jitter of a steady lag.
             lagging.since = call_end;
             lagging.behind = behind;
             return Vec::new();
