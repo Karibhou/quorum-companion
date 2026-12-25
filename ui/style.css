@@ -28,6 +28,7 @@ button.danger { background: var(--danger); border-color: var(--danger); }
 button.link { background: none; border: none; color: var(--accent); padding: 0; }
 select { padding: 5px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); max-width: 100%; }
 .hint, .app { color: var(--muted); font-size: 12px; }
+#update-notice code { overflow-wrap: anywhere; }
 .consent { white-space: pre-wrap; border-left: 3px solid var(--accent); padding-left: 8px; }
 .listening { font-weight: 600; color: var(--danger); margin: 0; }
 .dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: pulse 1.4s infinite; vertical-align: middle; }

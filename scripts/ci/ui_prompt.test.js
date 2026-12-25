@@ -279,7 +279,7 @@ test("Test connection shows the exact failure", async () => {
   assert.strictEqual($("test-connection").disabled, false);
 });
 
-test("a newer release shows the update notice with a link to it", async () => {
+test("a newer release shows the update notice with a link to it and its address as text", async () => {
   const { $ } = await loadWindow({
     check_update: {
       version: "0.3.0",
@@ -287,12 +287,14 @@ test("a newer release shows the update notice with a link to it", async () => {
     },
   });
   assert.strictEqual($("update-notice").hidden, false);
-  const [lead, link, , brew] = $("update-notice").appended[0];
+  const [lead, link, , address, , brew] = $("update-notice").appended[0];
   assert.strictEqual(lead, "A new version is available: ");
   assert.strictEqual(link.href, "https://github.com/hivecommons/quorum-companion/releases/tag/v0.3.0");
   assert.strictEqual(link.textContent, "Quorum Companion 0.3.0");
   assert.strictEqual(link.target, "_blank");
   assert.strictEqual(link.rel, "noopener");
+  // #430: a webview may ignore a click on the link, so the address is readable text as well.
+  assert.strictEqual(address.textContent, "https://github.com/hivecommons/quorum-companion/releases/tag/v0.3.0");
   // The notice also names the Homebrew path.
   assert.strictEqual(brew.textContent, "brew upgrade --cask hivecommons/hive/quorum-companion");
 });

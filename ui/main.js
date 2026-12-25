@@ -484,11 +484,15 @@ async function checkUpdate() {
   link.textContent = `Quorum Companion ${update.version}`;
   link.target = "_blank";
   link.rel = "noopener";
+  // The address is spelled out too: the app registers no opener or new-window handler, so a
+  // webview may ignore a click on the link (#430).
+  const address = document.createElement("code");
+  address.textContent = update.url;
   const brew = document.createElement("code");
   brew.textContent = "brew upgrade --cask hivecommons/hive/quorum-companion";
   const notice = $("update-notice");
   notice.textContent = "";
-  notice.append("A new version is available: ", link, ". Get it from the release page, or run ", brew, " if you installed with Homebrew.");
+  notice.append("A new version is available: ", link, ". Get it from the release page, ", address, ", or run ", brew, " if you installed with Homebrew.");
   notice.hidden = false;
 }
 
