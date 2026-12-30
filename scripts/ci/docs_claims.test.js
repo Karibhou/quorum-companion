@@ -46,6 +46,8 @@ require("./docs_claims.test_runbooks.js");
 require("./file_size_ratchet.test.js");
 // Not a docs claim either: the shared helper logic gate (#524) rides the same run.
 require("./shared_helper_types.test.js");
+// Nor is this: the copies of quorum's segmentation rule agree with each other (#570).
+require("./segmentation_rule.test.js");
 
 test("design.md names exactly the macOS entitlements in src-tauri/Entitlements.plist", () => {
   const documented = [
