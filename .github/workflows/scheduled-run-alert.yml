@@ -95,7 +95,12 @@ jobs:
 
           directory, now = sys.argv[1], sys.argv[2]
           # Runs are stamped `...Z`, workflows with fractional seconds and a UTC offset.
-          parse = datetime.datetime.fromisoformat
+          # fromisoformat reads the `Z` suffix only from Python 3.11, and the liveness test
+          # runs this script on ubuntu-22.04's python 3.10, so spell that suffix out.
+          def parse(stamp):
+              return datetime.datetime.fromisoformat(
+                  stamp[:-1] + "+00:00" if stamp.endswith("Z") else stamp
+              )
           limit = datetime.timedelta(days=14)
           now = parse(now)
           with open(os.path.join(directory, "workflows.json")) as f:
