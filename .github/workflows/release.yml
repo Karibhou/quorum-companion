@@ -1,6 +1,6 @@
 name: release
 
-# Tags v* build every platform and publish one release. Dry run (no release, no tag):
+# Pushes of v* tags build every platform and publish one release. Dry run (no release):
 # run this workflow by hand (Actions, release, Run workflow) on a branch, open a PR that
 # touches this file or a build script, or wait for the weekly schedule: it dry-runs the workflow
 # from main every Monday so the full three-platform packaging path — the same path a security
@@ -119,7 +119,7 @@ jobs:
       - name: Checksums (dry run only)
         # verify-macos.md tells the verifier to check the download against SHA256SUMS, and a
         # dry-run artifact — hand-dispatched or the weekly scheduled one — is the build source
-        # for unreleased features. Tag runs must not carry one: the publish job writes the
+        # for unreleased features. Tag pushes must not carry one: the publish job writes the
         # release's SHA256SUMS with `sha256sum *` over dist/, which would pick up (and
         # truncate) an artifact-side copy.
         if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
@@ -244,7 +244,7 @@ jobs:
     # the experimental Windows or Linux job failed (that job still shows as failed on the run).
     # Only a tag push publishes; a dry run (manual, scheduled or PR) never reaches this job.
     needs: [macos, windows, linux]
-    if: always() && startsWith(github.ref, 'refs/tags/v') && needs.macos.result == 'success'
+    if: always() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') && needs.macos.result == 'success'
     runs-on: ubuntu-24.04
     permissions:
       contents: write

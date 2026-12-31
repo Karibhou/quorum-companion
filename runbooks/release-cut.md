@@ -391,6 +391,16 @@ git tag vX.Y.Z <merge-commit> && git push origin vX.Y.Z
 - The release notes say which macOS signature shipped (stable self-signed
   certificate or ad-hoc) — the workflow writes that sentence itself.
 
+If the tag push run fails and no GitHub release exists for that tag, open
+the original push run in Actions. For a transient failure, use **Re-run
+all jobs** there to retry the tagged commit as a push event. A manual
+dispatch uses the workflow at the selected ref, so use the original push
+run for recovery even if the tag predates the dry-run fix. If recovery
+requires a code or workflow change, cut a new patch version and leave the
+original tag in place
+([rollback rules](release-rollback.md#rules)). If a release already exists,
+follow the [rollback runbook](release-rollback.md).
+
 ## Check the release
 
 - The workflow checks the asset set itself: right after `gh release create`,

@@ -118,16 +118,15 @@ test("the weekly schedule that rehearses the build and packaging path stays in p
       "workflow in the same PR as the runbook"
   );
 
-  // And it must publish nothing: the publish job stays tag-gated, so a scheduled run cannot
-  // ship a release.
+  // Only tag pushes publish. A manual dispatch can also have a tag ref.
   const publishJob = release.split("\n  publish:\n")[1];
   assert.ok(publishJob !== undefined, "release.yml has no publish job");
   const publishGate = publishJob.match(/^ {4}if: ([^\n]+)/m);
   assert.ok(publishGate !== null, "release.yml's publish job has no if:");
-  assert.ok(
-    publishGate[1].includes("startsWith(github.ref, 'refs/tags/v')"),
-    "release.yml's publish job no longer requires a tag ref — a scheduled or dispatched dry " +
-      "run would publish a release; keep the tag gate"
+  assert.match(
+    publishGate[1],
+    /&& github\.event_name == 'push' && startsWith\(github\.ref, 'refs\/tags\/v'\) &&/,
+    "release.yml must require both a push event and a version tag to publish (#624)"
   );
 
   // The artifact a scheduled run uploads is the same one docs/verify-macos.md sends a
